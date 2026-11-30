@@ -1,57 +1,41 @@
 name: Bootstrap uploaded Part 1 files
 on:
-  pull_request:
-    types: [opened]
-    branches: [main]
+  push:
+    branches: [feature/part-1-meals-catalog-ci-cd]
 
 permissions:
   contents: write
+  actions: write
 
 jobs:
   extract:
     runs-on: ubuntu-latest
-    services:
-      mongo:
-        image: mongo:7
-        ports:
-          - 27017:27017
-        options: >-
-          --health-cmd "mongosh --quiet --eval 'db.runCommand({ ping: 1 })'"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
     env:
-      MONGO_URI_TEST: mongodb://localhost:27017/meal-generator-test
+      HEAD_BRANCH: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.head.ref }}
+          ref: ${{ github.ref_name }}
           persist-credentials: true
-      - name: Extract uploaded source bundle and update PR branch
+      - name: Extract bundle and update PR branch
         shell: bash
-        env:
-          HEAD_BRANCH: ${{ github.event.pull_request.head.ref }}
         run: |
           set -euo pipefail
           mkdir -p bootstrap
           cat bootstrap/chunk-*.b64 | base64 --decode > bootstrap/part1.tar.xz
+          tar -tJf bootstrap/part1.tar.xz >/dev/null
           tar -xJf bootstrap/part1.tar.xz -C .
           rm -rf bootstrap
+          # Allow the permanent CI workflow to be dispatched explicitly after
+          # this GITHUB_TOKEN-authenticated push.
+          sed -i '/^on:$/a\  workflow_dispatch: {}' .github/workflows/ci.yml
           rm -f .github/workflows/bootstrap-upload.yml
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
           git commit -m "Part 1: project setup and Meals Catalog (FR-01)"
           git push origin "HEAD:${HEAD_BRANCH}"
-      - name: Install backend dependencies and run tests
-        working-directory: meal-generator/backend
-        run: |
-          npm ci
-          npm test
-      - name: Install frontend dependencies and build
-        working-directory: meal-generator/frontend
-        run: |
-          npm ci
-          npm run build
-      - name: Build Docker image
-        run: docker build -t basketna-part1:pr meal-generator
+      - name: Dispatch permanent CI on extracted source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run ci.yml --ref "${HEAD_BRANCH}"
